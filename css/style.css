@@ -7853,15 +7853,108 @@ body.light-mode .hd-pill {
 }
 
 /* ==========================================================
-   FOOTER
+   FOOTER & VISITOR STATS BAR
    ========================================================== */
 .app-footer {
     text-align: center;
-    padding: 26px 18px;
+    padding: 24px 18px 28px 18px;
     color: var(--color-text-sub);
     font-size: 0.9rem;
     border-top: 1px solid rgba(255, 215, 0, 0.2);
     margin-top: 36px;
+}
+
+.visitor-stats-bar {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px 14px;
+    padding: 8px 18px;
+    margin-bottom: 16px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(255, 215, 0, 0.28);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 4px 14px rgba(0, 0, 0, 0.2);
+}
+
+.visitor-stat-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.84rem;
+    color: var(--color-text-sub);
+    white-space: nowrap;
+}
+
+.visitor-stat-svg {
+    color: var(--color-accent-gold-light);
+    opacity: 0.88;
+    flex-shrink: 0;
+}
+
+.visitor-stat-label {
+    font-weight: 600;
+    opacity: 0.92;
+}
+
+.visitor-stat-val {
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-accent-gold);
+    letter-spacing: 0.2px;
+}
+
+.visitor-stat-online .visitor-stat-val {
+    color: #34d399;
+}
+
+.visitor-stat-sep {
+    color: rgba(255, 215, 0, 0.4);
+    font-weight: 800;
+    user-select: none;
+}
+
+body.light-mode .app-footer {
+    border-top-color: rgba(225, 29, 72, 0.16);
+}
+
+body.light-mode .visitor-stats-bar {
+    background: rgba(255, 255, 255, 0.85);
+    border-color: rgba(225, 29, 72, 0.22);
+    box-shadow: 0 3px 12px rgba(185, 28, 28, 0.07);
+}
+
+body.light-mode .visitor-stat-item {
+    color: var(--color-text-sub);
+}
+
+body.light-mode .visitor-stat-svg {
+    color: #be123c;
+    opacity: 0.8;
+}
+
+body.light-mode .visitor-stat-val {
+    color: #9f1239;
+}
+
+body.light-mode .visitor-stat-online .visitor-stat-val {
+    color: #059669;
+}
+
+body.light-mode .visitor-stat-sep {
+    color: rgba(225, 29, 72, 0.28);
+}
+
+@media (max-width: 600px) {
+    .visitor-stats-bar {
+        border-radius: 16px;
+        padding: 9px 14px;
+        gap: 6px 12px;
+    }
+    .visitor-stat-sep {
+        display: none;
+    }
 }
 
 .footer-quote {

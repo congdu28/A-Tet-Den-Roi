@@ -1,5 +1,5 @@
 // Resilient Service Worker for Tet 2027 PWA (network-first with offline app-shell fallback)
-const CACHE_NAME = 'tet-2027-shell-v14';
+const CACHE_NAME = 'tet-2027-shell-v15';
 const SHELL_ASSETS = [
     '/',
     '/index.html',
@@ -10,9 +10,10 @@ const SHELL_ASSETS = [
     '/js/ambient.js',
     '/js/petals.js',
     '/js/countdown.js',
-    '/js/lixi.js',
     '/js/fortune.js',
+    '/js/lixi.js',
     '/js/card-maker.js',
+    '/js/visitor-stats.js',
     '/js/app.js',
     '/assets/site.webmanifest',
     '/assets/favicon.svg',
@@ -53,6 +54,7 @@ self.addEventListener('fetch', (event) => {
         return;
     }
     if (url.origin !== self.location.origin) return;
+    if (url.pathname.startsWith('/api/')) return;
 
     event.respondWith(
         fetch(req)

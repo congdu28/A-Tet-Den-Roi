@@ -24,6 +24,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const cardMaker = new CardMaker();
     window.cardMaker = cardMaker;
 
+    if (window.VisitorStats) {
+        const visitorStats = new window.VisitorStats();
+        visitorStats.start();
+        window.visitorStats = visitorStats;
+    }
+
     requestAnimationFrame(() => {
         petals.start();
         ambient.start();

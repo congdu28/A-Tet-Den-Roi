@@ -2,6 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { pipeline } = require('stream');
+const statsHandler = require('./api/stats');
 
 const PORT = process.env.PORT || 3000;
 const ROOT_DIR = path.resolve(__dirname);
@@ -52,12 +53,6 @@ function isAllowedPublicPath(relPath) {
 }
 
 const server = http.createServer((req, res) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-        res.writeHead(405, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=UTF-8' });
-        res.end('405 Method Not Allowed');
-        return;
-    }
-
     let decodedPath;
     try {
         const rawUrlPath = (req.url || '/').split('?')[0];
@@ -71,6 +66,23 @@ const server = http.createServer((req, res) => {
     if (decodedPath.includes('\0')) {
         res.writeHead(400, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=UTF-8' });
         res.end('400 Bad Request');
+        return;
+    }
+
+    if (decodedPath === '/api/stats') {
+        Promise.resolve(statsHandler(req, res)).catch((err) => {
+            console.error('[server] /api/stats error:', err);
+            if (!res.headersSent) {
+                res.writeHead(500, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=UTF-8' });
+            }
+            res.end(JSON.stringify({ ok: false, error: 'Internal Server Error' }));
+        });
+        return;
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=UTF-8' });
+        res.end('405 Method Not Allowed');
         return;
     }
 
