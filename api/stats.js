@@ -6,24 +6,44 @@
 
 const ONLINE_TTL_MS = 65000;
 const DAY_TTL_SEC = 45 * 24 * 3600;
+const WEEK_TTL_SEC = 120 * 24 * 3600;
 const MONTH_TTL_SEC = 400 * 24 * 3600;
 const MAX_BODY_BYTES = 2048;
 
 const memoryStore = {
     online: new Map(),
     dayCounts: new Map(),
+    weekCounts: new Map(),
     monthCounts: new Map()
 };
+
+function getIsoWeekInfo(year, month, day) {
+    const d = new Date(Date.UTC(year, month - 1, day));
+    const dayNum = d.getUTCDay() || 7; // Thứ 2 = 1 .. Chủ Nhật = 7
+    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+    const weekYear = d.getUTCFullYear();
+    const yearStart = new Date(Date.UTC(weekYear, 0, 1));
+    const weekNum = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+    return {
+        weekKey: `${weekYear}-W${String(weekNum).padStart(2, '0')}`,
+        weekNum
+    };
+}
 
 function getVietnamDateKeys(nowMs = Date.now()) {
     const vn = new Date(nowMs + 7 * 3600000);
     const y = vn.getUTCFullYear();
-    const m = String(vn.getUTCMonth() + 1).padStart(2, '0');
-    const d = String(vn.getUTCDate()).padStart(2, '0');
+    const mNum = vn.getUTCMonth() + 1;
+    const dNum = vn.getUTCDate();
+    const m = String(mNum).padStart(2, '0');
+    const d = String(dNum).padStart(2, '0');
+    const { weekKey, weekNum } = getIsoWeekInfo(y, mNum, dNum);
     return {
         dayKey: `${y}-${m}-${d}`,
+        weekKey,
+        weekNum,
         monthKey: `${y}-${m}`,
-        monthNum: Number(vn.getUTCMonth() + 1)
+        monthNum: Number(mNum)
     };
 }
 
@@ -112,7 +132,7 @@ function readJsonBody(req) {
     });
 }
 
-function pruneMemoryStore(nowMs, currentDayKey, currentMonthKey) {
+function pruneMemoryStore(nowMs, currentDayKey, currentWeekKey, currentMonthKey) {
     const cutoff = nowMs - ONLINE_TTL_MS;
     for (const [sid, ts] of memoryStore.online.entries()) {
         if (ts < cutoff) memoryStore.online.delete(sid);
@@ -121,6 +141,13 @@ function pruneMemoryStore(nowMs, currentDayKey, currentMonthKey) {
         for (const key of memoryStore.dayCounts.keys()) {
             if (key !== currentDayKey && memoryStore.dayCounts.size > 30) {
                 memoryStore.dayCounts.delete(key);
+            }
+        }
+    }
+    if (memoryStore.weekCounts.size > 24) {
+        for (const key of memoryStore.weekCounts.keys()) {
+            if (key !== currentWeekKey && memoryStore.weekCounts.size > 12) {
+                memoryStore.weekCounts.delete(key);
             }
         }
     }
@@ -134,7 +161,7 @@ function pruneMemoryStore(nowMs, currentDayKey, currentMonthKey) {
 }
 
 function handleMemoryStats(action, sid, nowMs, keys) {
-    pruneMemoryStore(nowMs, keys.dayKey, keys.monthKey);
+    pruneMemoryStore(nowMs, keys.dayKey, keys.weekKey, keys.monthKey);
 
     if (action === 'leave' && sid) {
         memoryStore.online.delete(sid);
@@ -146,12 +173,15 @@ function handleMemoryStats(action, sid, nowMs, keys) {
     }
 
     let today = memoryStore.dayCounts.get(keys.dayKey) || 0;
+    let week = memoryStore.weekCounts.get(keys.weekKey) || 0;
     let month = memoryStore.monthCounts.get(keys.monthKey) || 0;
 
     if (action === 'visit') {
         today += 1;
+        week += 1;
         month += 1;
         memoryStore.dayCounts.set(keys.dayKey, today);
+        memoryStore.weekCounts.set(keys.weekKey, week);
         memoryStore.monthCounts.set(keys.monthKey, month);
     }
 
@@ -159,8 +189,11 @@ function handleMemoryStats(action, sid, nowMs, keys) {
         ok: true,
         online: Math.max(sid ? 1 : 0, memoryStore.online.size),
         today,
+        week,
         month,
         dayKey: keys.dayKey,
+        weekKey: keys.weekKey,
+        weekNum: keys.weekNum,
         monthKey: keys.monthKey,
         monthNum: keys.monthNum,
         storage: 'memory'
@@ -170,6 +203,7 @@ function handleMemoryStats(action, sid, nowMs, keys) {
 async function handleRedisStats(config, action, sid, nowMs, keys) {
     const onlineKey = 'tet:stats:online';
     const dayRedisKey = `tet:stats:day:${keys.dayKey}`;
+    const weekRedisKey = `tet:stats:week:${keys.weekKey}`;
     const monthRedisKey = `tet:stats:month:${keys.monthKey}`;
     const cutoff = nowMs - ONLINE_TTL_MS;
 
@@ -193,10 +227,13 @@ async function handleRedisStats(config, action, sid, nowMs, keys) {
     if (action === 'visit') {
         commands.push(['INCR', dayRedisKey]);
         commands.push(['EXPIRE', dayRedisKey, DAY_TTL_SEC]);
+        commands.push(['INCR', weekRedisKey]);
+        commands.push(['EXPIRE', weekRedisKey, WEEK_TTL_SEC]);
         commands.push(['INCR', monthRedisKey]);
         commands.push(['EXPIRE', monthRedisKey, MONTH_TTL_SEC]);
     } else {
         commands.push(['GET', dayRedisKey]);
+        commands.push(['GET', weekRedisKey]);
         commands.push(['GET', monthRedisKey]);
     }
 
@@ -209,21 +246,27 @@ async function handleRedisStats(config, action, sid, nowMs, keys) {
     cursor += 1;
 
     let todayCount;
+    let weekCount;
     let monthCount;
     if (action === 'visit') {
         todayCount = Number(results[cursor]?.result || 0);
-        monthCount = Number(results[cursor + 2]?.result || 0);
+        weekCount = Number(results[cursor + 2]?.result || 0);
+        monthCount = Number(results[cursor + 4]?.result || 0);
     } else {
         todayCount = Number(results[cursor]?.result || 0);
-        monthCount = Number(results[cursor + 1]?.result || 0);
+        weekCount = Number(results[cursor + 1]?.result || 0);
+        monthCount = Number(results[cursor + 2]?.result || 0);
     }
 
     return {
         ok: true,
         online: Math.max(sid ? 1 : 0, onlineCount),
         today: todayCount,
+        week: weekCount,
         month: monthCount,
         dayKey: keys.dayKey,
+        weekKey: keys.weekKey,
+        weekNum: keys.weekNum,
         monthKey: keys.monthKey,
         monthNum: keys.monthNum,
         storage: 'redis'

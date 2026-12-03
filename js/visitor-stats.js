@@ -15,6 +15,7 @@ class VisitorStats {
         this.elements = {
             online: document.getElementById('stat-online-count'),
             today: document.getElementById('stat-today-count'),
+            week: document.getElementById('stat-week-count'),
             month: document.getElementById('stat-month-count'),
             monthLabel: document.getElementById('stat-month-label')
         };
@@ -82,6 +83,9 @@ class VisitorStats {
         }
         if (this.elements.today && Number.isFinite(data.today)) {
             this.elements.today.textContent = this.numberFmt.format(data.today);
+        }
+        if (this.elements.week && Number.isFinite(data.week)) {
+            this.elements.week.textContent = this.numberFmt.format(data.week);
         }
         if (this.elements.month && Number.isFinite(data.month)) {
             this.elements.month.textContent = this.numberFmt.format(data.month);
