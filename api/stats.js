@@ -1,13 +1,13 @@
 /**
- * Serverless & Local API endpoint for live online visitors and daily/monthly visit counts.
+ * Serverless & Local API endpoint for live online visitors and daily/weekly/monthly/yearly/all-time visit counts.
  * Uses Upstash Redis REST API (via UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN
  * or KV_REST_API_URL / KV_REST_API_TOKEN) when configured, with clean in-memory fallback.
  */
 
 const ONLINE_TTL_MS = 65000;
-const DAY_TTL_SEC = 45 * 24 * 3600;
-const WEEK_TTL_SEC = 120 * 24 * 3600;
-const MONTH_TTL_SEC = 400 * 24 * 3600;
+const DAY_TTL_SEC = 400 * 24 * 3600;
+const WEEK_TTL_SEC = 400 * 24 * 3600;
+const MONTH_TTL_SEC = 3 * 365 * 24 * 3600;
 const MAX_BODY_BYTES = 2048;
 
 const memoryStore = {
@@ -15,6 +15,7 @@ const memoryStore = {
     dayCounts: new Map(),
     weekCounts: new Map(),
     monthCounts: new Map(),
+    yearCounts: new Map(),
     totalCount: 0
 };
 
@@ -27,6 +28,7 @@ function getIsoWeekInfo(year, month, day) {
     const weekNum = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
     return {
         weekKey: `${weekYear}-W${String(weekNum).padStart(2, '0')}`,
+        weekYear,
         weekNum
     };
 }
@@ -44,7 +46,120 @@ function getVietnamDateKeys(nowMs = Date.now()) {
         weekKey,
         weekNum,
         monthKey: `${y}-${m}`,
-        monthNum: Number(mNum)
+        monthNum: Number(mNum),
+        yearKey: String(y)
+    };
+}
+
+function pad2(n) {
+    return String(n).padStart(2, '0');
+}
+
+function buildWeekBreakdownSpec(weekKey) {
+    const match = /^(\d{4})-W(0[1-9]|[1-4]\d|5[0-3])$/.exec(weekKey);
+    if (!match) return null;
+    const year = Number(match[1]);
+    const week = Number(match[2]);
+    if (year < 2025 || year > 2035) return null;
+
+    // ISO week 1 always contains Jan 4; compute Monday of requested ISO week
+    const jan4 = new Date(Date.UTC(year, 0, 4));
+    const jan4Dow = jan4.getUTCDay() || 7;
+    const monday = new Date(jan4.getTime());
+    monday.setUTCDate(jan4.getUTCDate() - (jan4Dow - 1) + (week - 1) * 7);
+
+    // Validate that the requested week number actually belongs to `year` (handles 52 vs 53 week years)
+    const check = getIsoWeekInfo(monday.getUTCFullYear(), monday.getUTCMonth() + 1, monday.getUTCDate());
+    if (check.weekKey !== weekKey) return null;
+
+    const dowLabels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+    const items = [];
+    for (let i = 0; i < 7; i++) {
+        const cur = new Date(monday.getTime());
+        cur.setUTCDate(monday.getUTCDate() + i);
+        const y = cur.getUTCFullYear();
+        const m = pad2(cur.getUTCMonth() + 1);
+        const d = pad2(cur.getUTCDate());
+        const key = `${y}-${m}-${d}`;
+        items.push({
+            key,
+            redisKey: `tet:stats:day:${key}`,
+            memMap: 'dayCounts',
+            label: dowLabels[i],
+            sub: `${d}/${m}`
+        });
+    }
+
+    const firstSub = items[0].sub;
+    const lastSub = items[6].sub;
+    return {
+        view: 'week',
+        key: weekKey,
+        totalRedisKey: `tet:stats:week:${weekKey}`,
+        totalMemMap: 'weekCounts',
+        label: `Tuần ${week} / ${year} (${firstSub} – ${lastSub})`,
+        items
+    };
+}
+
+function buildMonthBreakdownSpec(monthKey) {
+    const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(monthKey);
+    if (!match) return null;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    if (year < 2025 || year > 2035) return null;
+
+    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const mStr = pad2(month);
+    const items = [];
+    for (let day = 1; day <= daysInMonth; day++) {
+        const dStr = pad2(day);
+        const key = `${year}-${mStr}-${dStr}`;
+        items.push({
+            key,
+            redisKey: `tet:stats:day:${key}`,
+            memMap: 'dayCounts',
+            label: String(day),
+            sub: `${dStr}/${mStr}`
+        });
+    }
+
+    return {
+        view: 'month',
+        key: monthKey,
+        totalRedisKey: `tet:stats:month:${monthKey}`,
+        totalMemMap: 'monthCounts',
+        label: `Tháng ${month} / ${year}`,
+        items
+    };
+}
+
+function buildYearBreakdownSpec(yearKey) {
+    const match = /^(\d{4})$/.exec(yearKey);
+    if (!match) return null;
+    const year = Number(match[1]);
+    if (year < 2025 || year > 2035) return null;
+
+    const items = [];
+    for (let m = 1; m <= 12; m++) {
+        const mStr = pad2(m);
+        const key = `${year}-${mStr}`;
+        items.push({
+            key,
+            redisKey: `tet:stats:month:${key}`,
+            memMap: 'monthCounts',
+            label: `T${m}`,
+            sub: `Tháng ${m}/${year}`
+        });
+    }
+
+    return {
+        view: 'year',
+        key: yearKey,
+        totalRedisKey: `tet:stats:year:${yearKey}`,
+        totalMemMap: 'yearCounts',
+        label: `Năm ${year}`,
+        items
     };
 }
 
@@ -138,23 +253,23 @@ function pruneMemoryStore(nowMs, currentDayKey, currentWeekKey, currentMonthKey)
     for (const [sid, ts] of memoryStore.online.entries()) {
         if (ts < cutoff) memoryStore.online.delete(sid);
     }
-    if (memoryStore.dayCounts.size > 60) {
+    if (memoryStore.dayCounts.size > 400) {
         for (const key of memoryStore.dayCounts.keys()) {
-            if (key !== currentDayKey && memoryStore.dayCounts.size > 30) {
+            if (key !== currentDayKey && memoryStore.dayCounts.size > 365) {
                 memoryStore.dayCounts.delete(key);
             }
         }
     }
-    if (memoryStore.weekCounts.size > 24) {
+    if (memoryStore.weekCounts.size > 60) {
         for (const key of memoryStore.weekCounts.keys()) {
-            if (key !== currentWeekKey && memoryStore.weekCounts.size > 12) {
+            if (key !== currentWeekKey && memoryStore.weekCounts.size > 52) {
                 memoryStore.weekCounts.delete(key);
             }
         }
     }
-    if (memoryStore.monthCounts.size > 24) {
+    if (memoryStore.monthCounts.size > 36) {
         for (const key of memoryStore.monthCounts.keys()) {
-            if (key !== currentMonthKey && memoryStore.monthCounts.size > 12) {
+            if (key !== currentMonthKey && memoryStore.monthCounts.size > 24) {
                 memoryStore.monthCounts.delete(key);
             }
         }
@@ -176,16 +291,19 @@ function handleMemoryStats(action, sid, nowMs, keys) {
     let today = memoryStore.dayCounts.get(keys.dayKey) || 0;
     let week = memoryStore.weekCounts.get(keys.weekKey) || 0;
     let month = memoryStore.monthCounts.get(keys.monthKey) || 0;
+    let year = memoryStore.yearCounts.get(keys.yearKey) || 0;
     let total = memoryStore.totalCount || 0;
 
     if (action === 'visit') {
         today += 1;
         week += 1;
         month += 1;
+        year += 1;
         total += 1;
         memoryStore.dayCounts.set(keys.dayKey, today);
         memoryStore.weekCounts.set(keys.weekKey, week);
         memoryStore.monthCounts.set(keys.monthKey, month);
+        memoryStore.yearCounts.set(keys.yearKey, year);
         memoryStore.totalCount = total;
     }
 
@@ -195,12 +313,37 @@ function handleMemoryStats(action, sid, nowMs, keys) {
         today,
         week,
         month,
+        year,
         total,
         dayKey: keys.dayKey,
         weekKey: keys.weekKey,
         weekNum: keys.weekNum,
         monthKey: keys.monthKey,
         monthNum: keys.monthNum,
+        yearKey: keys.yearKey,
+        storage: 'memory'
+    };
+}
+
+function handleMemoryBreakdown(spec, nowMs, keys) {
+    pruneMemoryStore(nowMs, keys.dayKey, keys.weekKey, keys.monthKey);
+    const series = spec.items.map((item) => ({
+        key: item.key,
+        label: item.label,
+        sub: item.sub,
+        count: memoryStore[item.memMap].get(item.key) || 0
+    }));
+    const sumSeries = series.reduce((acc, it) => acc + it.count, 0);
+    const storedTotal = memoryStore[spec.totalMemMap].get(spec.key) || 0;
+    return {
+        ok: true,
+        view: spec.view,
+        key: spec.key,
+        label: spec.label,
+        total: Math.max(storedTotal, sumSeries),
+        items: series,
+        online: memoryStore.online.size,
+        allTime: memoryStore.totalCount || 0,
         storage: 'memory'
     };
 }
@@ -210,6 +353,7 @@ async function handleRedisStats(config, action, sid, nowMs, keys) {
     const dayRedisKey = `tet:stats:day:${keys.dayKey}`;
     const weekRedisKey = `tet:stats:week:${keys.weekKey}`;
     const monthRedisKey = `tet:stats:month:${keys.monthKey}`;
+    const yearRedisKey = `tet:stats:year:${keys.yearKey}`;
     const totalRedisKey = 'tet:stats:total';
     const cutoff = nowMs - ONLINE_TTL_MS;
 
@@ -237,11 +381,13 @@ async function handleRedisStats(config, action, sid, nowMs, keys) {
         commands.push(['EXPIRE', weekRedisKey, WEEK_TTL_SEC]);
         commands.push(['INCR', monthRedisKey]);
         commands.push(['EXPIRE', monthRedisKey, MONTH_TTL_SEC]);
+        commands.push(['INCR', yearRedisKey]);
         commands.push(['INCR', totalRedisKey]);
     } else {
         commands.push(['GET', dayRedisKey]);
         commands.push(['GET', weekRedisKey]);
         commands.push(['GET', monthRedisKey]);
+        commands.push(['GET', yearRedisKey]);
         commands.push(['GET', totalRedisKey]);
     }
 
@@ -256,23 +402,34 @@ async function handleRedisStats(config, action, sid, nowMs, keys) {
     let todayCount;
     let weekCount;
     let monthCount;
+    let yearCount;
     let totalCount;
     if (action === 'visit') {
         todayCount = Number(results[cursor]?.result || 0);
         weekCount = Number(results[cursor + 2]?.result || 0);
         monthCount = Number(results[cursor + 4]?.result || 0);
-        totalCount = Number(results[cursor + 6]?.result || 0);
+        yearCount = Number(results[cursor + 6]?.result || 0);
+        totalCount = Number(results[cursor + 7]?.result || 0);
     } else {
         todayCount = Number(results[cursor]?.result || 0);
         weekCount = Number(results[cursor + 1]?.result || 0);
         monthCount = Number(results[cursor + 2]?.result || 0);
-        totalCount = Number(results[cursor + 3]?.result || 0);
+        yearCount = Number(results[cursor + 3]?.result || 0);
+        totalCount = Number(results[cursor + 4]?.result || 0);
     }
 
-    // One-time sync if total key was added after monthly visits already accumulated
-    if (totalCount < monthCount) {
-        totalCount = monthCount;
-        runRedisPipeline(config, [['SET', totalRedisKey, totalCount]]).catch(() => {});
+    // One-time sync if year/total keys were added after monthly visits already accumulated
+    const syncCmds = [];
+    if (yearCount < monthCount) {
+        yearCount = monthCount;
+        syncCmds.push(['SET', yearRedisKey, yearCount]);
+    }
+    if (totalCount < yearCount) {
+        totalCount = yearCount;
+        syncCmds.push(['SET', totalRedisKey, totalCount]);
+    }
+    if (syncCmds.length) {
+        runRedisPipeline(config, syncCmds).catch(() => {});
     }
 
     return {
@@ -281,12 +438,62 @@ async function handleRedisStats(config, action, sid, nowMs, keys) {
         today: todayCount,
         week: weekCount,
         month: monthCount,
+        year: yearCount,
         total: totalCount,
         dayKey: keys.dayKey,
         weekKey: keys.weekKey,
         weekNum: keys.weekNum,
         monthKey: keys.monthKey,
         monthNum: keys.monthNum,
+        yearKey: keys.yearKey,
+        storage: 'redis'
+    };
+}
+
+async function handleRedisBreakdown(config, spec, nowMs) {
+    const onlineKey = 'tet:stats:online';
+    const totalRedisKey = 'tet:stats:total';
+    const cutoff = nowMs - ONLINE_TTL_MS;
+
+    const commands = [
+        ['ZREMRANGEBYSCORE', onlineKey, '-inf', cutoff],
+        ['ZCARD', onlineKey],
+        ['GET', totalRedisKey],
+        ['GET', spec.totalRedisKey]
+    ];
+    for (const item of spec.items) {
+        commands.push(['GET', item.redisKey]);
+    }
+
+    const results = await runRedisPipeline(config, commands);
+    const onlineCount = Number(results[1]?.result || 0);
+    const allTimeCount = Number(results[2]?.result || 0);
+    const storedTotal = Number(results[3]?.result || 0);
+
+    const series = spec.items.map((item, idx) => ({
+        key: item.key,
+        label: item.label,
+        sub: item.sub,
+        count: Number(results[4 + idx]?.result || 0)
+    }));
+
+    const sumSeries = series.reduce((acc, it) => acc + it.count, 0);
+    const periodTotal = Math.max(storedTotal, sumSeries);
+
+    // Sync year total if needed
+    if (spec.view === 'year' && storedTotal < sumSeries) {
+        runRedisPipeline(config, [['SET', spec.totalRedisKey, sumSeries]]).catch(() => {});
+    }
+
+    return {
+        ok: true,
+        view: spec.view,
+        key: spec.key,
+        label: spec.label,
+        total: periodTotal,
+        items: series,
+        online: onlineCount,
+        allTime: Math.max(allTimeCount, periodTotal),
         storage: 'redis'
     };
 }
@@ -300,6 +507,52 @@ module.exports = async function handler(req, res) {
 
     const nowMs = Date.now();
     const keys = getVietnamDateKeys(nowMs);
+
+    if (method === 'GET') {
+        let searchParams;
+        try {
+            const parsedUrl = new URL(req.url || '/api/stats', 'http://localhost');
+            searchParams = parsedUrl.searchParams;
+        } catch {
+            searchParams = new URLSearchParams();
+        }
+
+        const view = (searchParams.get('view') || '').trim().toLowerCase();
+        if (view) {
+            let spec = null;
+            const rawKey = (searchParams.get('key') || '').trim();
+            if (view === 'week') {
+                spec = buildWeekBreakdownSpec(rawKey || keys.weekKey);
+            } else if (view === 'month') {
+                spec = buildMonthBreakdownSpec(rawKey || keys.monthKey);
+            } else if (view === 'year') {
+                spec = buildYearBreakdownSpec(rawKey || keys.yearKey);
+            } else {
+                sendJson(res, 400, { ok: false, error: 'Invalid view parameter' });
+                return;
+            }
+
+            if (!spec) {
+                sendJson(res, 400, { ok: false, error: 'Invalid key parameter' });
+                return;
+            }
+
+            const redisConfig = getRedisConfig();
+            if (redisConfig) {
+                try {
+                    const data = await handleRedisBreakdown(redisConfig, spec, nowMs);
+                    sendJson(res, 200, data);
+                    return;
+                } catch (err) {
+                    console.warn('[api/stats] Redis breakdown fallback to memory:', err && err.message ? err.message : err);
+                }
+            }
+
+            sendJson(res, 200, handleMemoryBreakdown(spec, nowMs, keys));
+            return;
+        }
+    }
+
     let action = 'read';
     let sid = '';
 

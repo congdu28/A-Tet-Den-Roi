@@ -1177,6 +1177,10 @@
                     <span class="visitor-stat-label">Tổng cộng</span>
                     <strong class="visitor-stat-val" id="stat-total-count">--</strong>
                 </div>
+                <button type="button" id="btn-open-stats-modal" class="visitor-stats-detail-btn" title="Xem chi tiết lượt truy cập theo từng tuần, tháng, năm">
+                    <span>Chi tiết</span>
+                    <span aria-hidden="true">↗</span>
+                </button>
             </div>
             <div class="footer-quote">
                 "Xuân sang đắc lộc, gia đình thịnh vượng • Năm Đinh Mùi 2027 vạn sự bình an!"
@@ -1932,6 +1936,54 @@
                 <!-- Khung Chi Tiết Ngày Đã Chọn -->
                 <div class="cal-selected-day-details" id="cal-selected-day-details">
                     <!-- Được render tự động qua lunar.js -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL THỐNG KÊ LƯỢT TRUY CẬP (TUẦN / THÁNG / NĂM) -->
+    <div id="stats-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Thống kê lượt truy cập theo tuần, tháng, năm">
+        <div class="modal-content stats-modal-box">
+            <button type="button" class="modal-close-btn" id="btn-close-stats-modal" title="Đóng thống kê" aria-label="Đóng thống kê">&times;</button>
+            <div class="stats-modal-header">
+                <div class="stats-modal-title">📊 Thống Kê Lượt Truy Cập</div>
+                <p class="stats-modal-subtitle">Chọn xem chi tiết theo từng tuần, từng tháng và từng năm (giờ Việt Nam)</p>
+            </div>
+
+            <div class="stats-summary-grid">
+                <div class="stats-summary-card stats-summary-online">
+                    <span class="stats-summary-label"><span class="live-clock-dot" aria-hidden="true"></span> Đang online</span>
+                    <strong class="stats-summary-num" id="stats-modal-online">--</strong>
+                </div>
+                <div class="stats-summary-card stats-summary-period">
+                    <span class="stats-summary-label" id="stats-modal-period-label">Kỳ đang xem</span>
+                    <strong class="stats-summary-num" id="stats-modal-period-total">--</strong>
+                </div>
+                <div class="stats-summary-card stats-summary-alltime">
+                    <span class="stats-summary-label">Toàn thời gian</span>
+                    <strong class="stats-summary-num" id="stats-modal-alltime">--</strong>
+                </div>
+            </div>
+
+            <div class="stats-controls-row">
+                <div class="stats-view-tabs" role="tablist" aria-label="Chọn kiểu xem thống kê">
+                    <button type="button" class="stats-view-tab active" data-stats-view="week" role="tab" aria-selected="true">Theo Tuần</button>
+                    <button type="button" class="stats-view-tab" data-stats-view="month" role="tab" aria-selected="false">Theo Tháng</button>
+                    <button type="button" class="stats-view-tab" data-stats-view="year" role="tab" aria-selected="false">Theo Năm</button>
+                </div>
+
+                <div class="stats-period-nav">
+                    <button type="button" class="stats-nav-btn" id="btn-stats-prev" title="Kỳ trước" aria-label="Kỳ trước">◀</button>
+                    <select id="stats-period-select" class="stats-period-select" aria-label="Chọn tuần, tháng hoặc năm"></select>
+                    <button type="button" class="stats-nav-btn" id="btn-stats-next" title="Kỳ sau" aria-label="Kỳ sau">▶</button>
+                    <button type="button" class="stats-now-btn" id="btn-stats-current" title="Quay về kỳ hiện tại">Hiện tại</button>
+                </div>
+            </div>
+
+            <div class="stats-chart-box">
+                <div class="stats-chart-caption" id="stats-chart-caption">Đang tải dữ liệu...</div>
+                <div class="stats-chart-scroll">
+                    <div class="stats-chart-bars" id="stats-chart-bars" aria-live="polite"></div>
                 </div>
             </div>
         </div>
