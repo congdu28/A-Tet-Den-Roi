@@ -14,7 +14,8 @@ const memoryStore = {
     online: new Map(),
     dayCounts: new Map(),
     weekCounts: new Map(),
-    monthCounts: new Map()
+    monthCounts: new Map(),
+    totalCount: 0
 };
 
 function getIsoWeekInfo(year, month, day) {
@@ -175,14 +176,17 @@ function handleMemoryStats(action, sid, nowMs, keys) {
     let today = memoryStore.dayCounts.get(keys.dayKey) || 0;
     let week = memoryStore.weekCounts.get(keys.weekKey) || 0;
     let month = memoryStore.monthCounts.get(keys.monthKey) || 0;
+    let total = memoryStore.totalCount || 0;
 
     if (action === 'visit') {
         today += 1;
         week += 1;
         month += 1;
+        total += 1;
         memoryStore.dayCounts.set(keys.dayKey, today);
         memoryStore.weekCounts.set(keys.weekKey, week);
         memoryStore.monthCounts.set(keys.monthKey, month);
+        memoryStore.totalCount = total;
     }
 
     return {
@@ -191,6 +195,7 @@ function handleMemoryStats(action, sid, nowMs, keys) {
         today,
         week,
         month,
+        total,
         dayKey: keys.dayKey,
         weekKey: keys.weekKey,
         weekNum: keys.weekNum,
@@ -205,6 +210,7 @@ async function handleRedisStats(config, action, sid, nowMs, keys) {
     const dayRedisKey = `tet:stats:day:${keys.dayKey}`;
     const weekRedisKey = `tet:stats:week:${keys.weekKey}`;
     const monthRedisKey = `tet:stats:month:${keys.monthKey}`;
+    const totalRedisKey = 'tet:stats:total';
     const cutoff = nowMs - ONLINE_TTL_MS;
 
     if (action === 'leave' && sid) {
@@ -231,10 +237,12 @@ async function handleRedisStats(config, action, sid, nowMs, keys) {
         commands.push(['EXPIRE', weekRedisKey, WEEK_TTL_SEC]);
         commands.push(['INCR', monthRedisKey]);
         commands.push(['EXPIRE', monthRedisKey, MONTH_TTL_SEC]);
+        commands.push(['INCR', totalRedisKey]);
     } else {
         commands.push(['GET', dayRedisKey]);
         commands.push(['GET', weekRedisKey]);
         commands.push(['GET', monthRedisKey]);
+        commands.push(['GET', totalRedisKey]);
     }
 
     const results = await runRedisPipeline(config, commands);
@@ -248,14 +256,23 @@ async function handleRedisStats(config, action, sid, nowMs, keys) {
     let todayCount;
     let weekCount;
     let monthCount;
+    let totalCount;
     if (action === 'visit') {
         todayCount = Number(results[cursor]?.result || 0);
         weekCount = Number(results[cursor + 2]?.result || 0);
         monthCount = Number(results[cursor + 4]?.result || 0);
+        totalCount = Number(results[cursor + 6]?.result || 0);
     } else {
         todayCount = Number(results[cursor]?.result || 0);
         weekCount = Number(results[cursor + 1]?.result || 0);
         monthCount = Number(results[cursor + 2]?.result || 0);
+        totalCount = Number(results[cursor + 3]?.result || 0);
+    }
+
+    // One-time sync if total key was added after monthly visits already accumulated
+    if (totalCount < monthCount) {
+        totalCount = monthCount;
+        runRedisPipeline(config, [['SET', totalRedisKey, totalCount]]).catch(() => {});
     }
 
     return {
@@ -264,6 +281,7 @@ async function handleRedisStats(config, action, sid, nowMs, keys) {
         today: todayCount,
         week: weekCount,
         month: monthCount,
+        total: totalCount,
         dayKey: keys.dayKey,
         weekKey: keys.weekKey,
         weekNum: keys.weekNum,

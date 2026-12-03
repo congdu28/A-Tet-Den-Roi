@@ -17,7 +17,8 @@ class VisitorStats {
             today: document.getElementById('stat-today-count'),
             week: document.getElementById('stat-week-count'),
             month: document.getElementById('stat-month-count'),
-            monthLabel: document.getElementById('stat-month-label')
+            monthLabel: document.getElementById('stat-month-label'),
+            total: document.getElementById('stat-total-count')
         };
 
         this.sid = this.getOrCreateSessionId();
@@ -89,6 +90,9 @@ class VisitorStats {
         }
         if (this.elements.month && Number.isFinite(data.month)) {
             this.elements.month.textContent = this.numberFmt.format(data.month);
+        }
+        if (this.elements.total && Number.isFinite(data.total)) {
+            this.elements.total.textContent = this.numberFmt.format(data.total);
         }
         if (this.elements.monthLabel && Number.isFinite(data.monthNum)) {
             this.elements.monthLabel.textContent = `Tháng ${data.monthNum}`;
